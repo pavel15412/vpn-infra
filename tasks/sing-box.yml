@@ -1,0 +1,88 @@
+- name: Deploy sing-box stack
+  when: enable_singbox | bool
+  block:
+    - name: Ensure sing-box config directory exists
+      ansible.builtin.file:
+        path: /etc/sing-box
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy sing-box main configuration
+      ansible.builtin.template:
+        src: templates/sing-box/0-config.json.j2
+        dest: /etc/sing-box/config.json
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sing-box
+
+    - name: Deploy sing-box tun0 inbound when chaining AmneziaWG
+      ansible.builtin.copy:
+        src: files/sing-box/10-tun.json
+        dest: /etc/sing-box/10-tun.json
+        owner: root
+        group: root
+        mode: "0644"
+      when: amneziawg_via_singbox | bool
+      notify: Restart sing-box
+
+    - name: Remove sing-box tun0 inbound when not chaining AmneziaWG
+      ansible.builtin.file:
+        path: /etc/sing-box/10-tun.json
+        state: absent
+      when: not (amneziawg_via_singbox | bool)
+      notify: Restart sing-box
+
+    - name: Render sing-box Quadlet unit
+      ansible.builtin.template:
+        src: templates/sing-box/sing-box.container.j2
+        dest: /etc/containers/systemd/sing-box.container
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart sing-box
+
+    - name: Render Certbot deploy hook for sing-box
+      ansible.builtin.template:
+        src: templates/sing-box/reload-sing-box.sh.j2
+        dest: /etc/letsencrypt/renewal-hooks/deploy/reload-sing-box.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Remove sing-box stack when disabled
+  when: not (enable_singbox | bool)
+  block:
+    - name: Check if sing-box Quadlet exists
+      ansible.builtin.stat:
+        path: /etc/containers/systemd/sing-box.container
+      register: singbox_unit
+
+    - name: Stop sing-box service
+      ansible.builtin.systemd_service:
+        name: sing-box.service
+        state: stopped
+      when: singbox_unit.stat.exists
+
+    - name: Remove sing-box Quadlet, tun config, and Certbot hook
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/containers/systemd/sing-box.container
+        - /etc/sing-box
+        - /etc/letsencrypt/renewal-hooks/deploy/reload-sing-box.sh
+      notify: Reload systemd
+
+- name: Apply pending sing-box handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure sing-box service is running
+  ansible.builtin.systemd_service:
+    name: sing-box.service
+    state: started
+  when: enable_singbox | bool

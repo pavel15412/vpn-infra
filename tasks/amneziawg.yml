@@ -1,0 +1,89 @@
+- name: Deploy AmneziaWG stack
+  when: enable_amneziawg | bool
+  block:
+    - name: Ensure AmneziaWG config directory exists
+      ansible.builtin.file:
+        path: /etc/amneziawg
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy AmneziaWG entrypoint script
+      ansible.builtin.copy:
+        src: files/amneziawg/entrypoint.sh
+        dest: /etc/amneziawg/entrypoint.sh
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart amneziawg
+
+    - name: Deploy AmneziaWG configuration
+      ansible.builtin.copy:
+        src: files/amneziawg/wg0.conf
+        dest: /etc/amneziawg/wg0.conf
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart amneziawg
+
+    - name: Render direct-mode nftables ruleset
+      ansible.builtin.template:
+        src: templates/amneziawg/direct.nft.j2
+        dest: /etc/amneziawg/direct.nft
+        owner: root
+        group: root
+        mode: "0644"
+      when: not (amneziawg_via_singbox | bool)
+      notify: Restart amneziawg
+
+    - name: Remove direct-mode nftables ruleset when chaining via sing-box
+      ansible.builtin.file:
+        path: /etc/amneziawg/direct.nft
+        state: absent
+      when: amneziawg_via_singbox | bool
+      notify: Restart amneziawg
+
+    - name: Render AmneziaWG Quadlet unit
+      ansible.builtin.template:
+        src: templates/amneziawg/amneziawg.container.j2
+        dest: /etc/containers/systemd/amneziawg.container
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart amneziawg
+
+- name: Remove AmneziaWG stack when disabled
+  when: not (enable_amneziawg | bool)
+  block:
+    - name: Check if AmneziaWG Quadlet exists
+      ansible.builtin.stat:
+        path: /etc/containers/systemd/amneziawg.container
+      register: amneziawg_unit
+
+    - name: Stop AmneziaWG service
+      ansible.builtin.systemd_service:
+        name: amneziawg.service
+        state: stopped
+      when: amneziawg_unit.stat.exists
+
+    - name: Remove AmneziaWG Quadlet and direct nftables file
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/containers/systemd/amneziawg.container
+        - /etc/amneziawg
+      notify:
+        - Reload systemd
+
+- name: Apply pending AmneziaWG handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure AmneziaWG service is running
+  ansible.builtin.systemd_service:
+    name: amneziawg.service
+    state: started
+  when: enable_amneziawg | bool

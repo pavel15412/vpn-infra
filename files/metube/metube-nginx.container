@@ -1,0 +1,24 @@
+[Unit]
+Description=Nginx for MeTube
+After=network-online.target
+
+[Container]
+Pod=metube.pod
+Image=docker.io/nginx:alpine
+LogDriver=journald
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/run
+Tmpfs=/var/cache/nginx
+Tmpfs=/tmp
+Volume=/etc/letsencrypt:/etc/letsencrypt:ro
+Volume=/etc/metube/metube-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+Volume=/etc/localtime:/etc/localtime:ro
+AutoUpdate=registry
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+# Validate config inside container and send SIGHUP from host to avoid AppArmor exec signal denial
+ExecReload=/usr/bin/podman exec systemd-metube-nginx nginx -t
+ExecReload=/usr/bin/podman kill --signal=HUP systemd-metube-nginx

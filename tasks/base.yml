@@ -1,0 +1,81 @@
+- name: Install base system packages
+  ansible.builtin.apt:
+    name:
+      - podman
+      - certbot
+      - nftables
+      - iproute2
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure firewalld is removed to avoid conflicts with nftables
+  ansible.builtin.apt:
+    name: firewalld
+    state: absent
+    purge: true
+
+- name: Ensure required base directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/containers/systemd
+    - /etc/letsencrypt/renewal-hooks/deploy
+
+- name: Ensure nftables systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/nftables.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [firewall]
+
+- name: Deploy nftables systemd stop override
+  ansible.builtin.copy:
+    src: files/base/nftables-override.conf
+    dest: /etc/systemd/system/nftables.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [firewall]
+
+- name: Render and validate nftables firewall configuration
+  ansible.builtin.template:
+    src: templates/base/nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload nftables
+  tags: [firewall]
+
+- name: Deploy base sysctl kernel tuning
+  ansible.builtin.copy:
+    src: files/base/99-vps-tuning.conf
+    dest: /etc/sysctl.d/99-vps-tuning.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply sysctl
+
+- name: Apply base handlers before starting services
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start base system timers and services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - podman-auto-update.timer
+    - certbot.timer
+    - nftables.service

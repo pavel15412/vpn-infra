@@ -1,0 +1,153 @@
+- name: Deploy MeTube stack
+  when: enable_metube | bool
+  block:
+    - name: Ensure MeTube directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ metube_downloads_dir }}", owner: "1000", group: "1000", mode: "0755" }
+        - { path: /etc/metube, owner: root, group: root, mode: "0755" }
+
+    - name: Deploy MeTube network Quadlet
+      ansible.builtin.copy:
+        src: files/metube/metube.network
+        dest: /etc/containers/systemd/metube.network
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart metube-pod
+
+    - name: Render MeTube pod Quadlet
+      ansible.builtin.template:
+        src: templates/metube/metube.pod.j2
+        dest: /etc/containers/systemd/metube.pod
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart metube-pod
+
+    - name: Deploy MeTube Nginx Quadlet
+      ansible.builtin.copy:
+        src: files/metube/metube-nginx.container
+        dest: /etc/containers/systemd/metube-nginx.container
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart metube-nginx
+
+    - name: Render MeTube container Quadlet
+      ansible.builtin.template:
+        src: templates/metube/metube.container.j2
+        dest: /etc/containers/systemd/metube.container
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart metube
+
+    - name: Render MeTube Nginx configuration
+      ansible.builtin.template:
+        src: templates/metube/metube-nginx.conf.j2
+        dest: /etc/metube/metube-nginx.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload metube-nginx
+
+    - name: Render Certbot deploy hook for MeTube Nginx
+      ansible.builtin.template:
+        src: templates/metube/reload-metube-nginx.sh.j2
+        dest: /etc/letsencrypt/renewal-hooks/deploy/reload-metube-nginx.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Remove MeTube stack when disabled
+  when: not (enable_metube | bool)
+  block:
+    - name: Check if MeTube pod Quadlet exists
+      ansible.builtin.stat:
+        path: /etc/containers/systemd/metube.pod
+      register: metube_pod_unit
+
+    - name: Stop MeTube pod service
+      ansible.builtin.systemd_service:
+        name: metube-pod.service
+        state: stopped
+      when: metube_pod_unit.stat.exists
+
+    - name: Check if MeTube network Quadlet exists
+      ansible.builtin.stat:
+        path: /etc/containers/systemd/metube.network
+      register: metube_net_unit
+
+    - name: Stop MeTube network service
+      ansible.builtin.systemd_service:
+        name: metube-network.service
+        state: stopped
+      when: metube_net_unit.stat.exists
+
+    - name: Remove MeTube Quadlets, config directory, and Certbot hook
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/containers/systemd/metube.pod
+        - /etc/containers/systemd/metube.network
+        - /etc/containers/systemd/metube.container
+        - /etc/containers/systemd/metube-nginx.container
+        - /etc/metube
+        - /etc/letsencrypt/renewal-hooks/deploy/reload-metube-nginx.sh
+      notify: Reload systemd
+
+    - name: Guard against deleting root or empty downloads path
+      ansible.builtin.assert:
+        that:
+          - metube_downloads_dir is defined
+          - metube_downloads_dir | length > 1
+          - metube_downloads_dir != '/'
+        fail_msg: "Refusing to purge unsafe metube_downloads_dir path"
+      when: metube_purge_downloads | bool
+
+    - name: Remove MeTube downloads directory
+      ansible.builtin.file:
+        path: "{{ metube_downloads_dir }}"
+        state: absent
+      when: metube_purge_downloads | bool
+
+- name: Apply pending MeTube handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Check if Podman network systemd-metube exists
+  ansible.builtin.command:
+    cmd: /usr/bin/podman network exists systemd-metube
+  register: metube_podman_net
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: enable_metube | bool
+
+- name: Recreate MeTube network if missing in Podman
+  ansible.builtin.systemd_service:
+    name: metube-network.service
+    state: restarted
+  when:
+    - enable_metube | bool
+    - metube_podman_net.rc != 0
+
+- name: Ensure MeTube pod is running
+  ansible.builtin.systemd_service:
+    name: metube-pod.service
+    state: started
+  when: enable_metube | bool

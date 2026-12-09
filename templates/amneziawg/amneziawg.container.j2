@@ -1,0 +1,39 @@
+[Unit]
+Description=AmneziaWG server
+Wants=network-online.target
+After=network-online.target
+{% if amneziawg_via_singbox %}
+After=sing-box.service
+Requires=sing-box.service
+PartOf=sing-box.service
+{% endif %}
+
+[Container]
+Image={{ amneziawg_image }}
+Network=host
+AddCapability=NET_ADMIN
+AddDevice=/dev/net/tun:/dev/net/tun
+LogDriver=journald
+Volume=/etc/amneziawg:/etc/amnezia:ro
+Volume=/etc/localtime:/etc/localtime:ro
+RunInit=true
+Exec=/bin/bash /etc/amnezia/entrypoint.sh
+
+[Service]
+{% if amneziawg_via_singbox %}
+# Clean up leftover direct-mode nft table and wait for sing-box tun0
+ExecStartPre=-/usr/sbin/nft delete table inet amneziawg
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do /sbin/ip -o link show dev tun0 up 2>/dev/null | grep -q tun0 && exit 0; sleep 0.5; done; echo "tun0 not ready" >&2; exit 1'
+ExecStartPost=/bin/sh -c '/sbin/ip rule del iif wg0 lookup 200 pref 1000 2>/dev/null || true; /sbin/ip rule add iif wg0 lookup 200 pref 1000; /sbin/ip route replace default dev tun0 table 200'
+ExecStopPost=-/bin/sh -c '/sbin/ip rule del iif wg0 lookup 200 pref 1000 2>/dev/null || true; /sbin/ip route flush table 200'
+{% else %}
+# Clean up leftover policy routing and apply direct IPv4 NAT via nftables
+ExecStartPre=-/bin/sh -c '/sbin/ip rule del iif wg0 lookup 200 pref 1000 2>/dev/null || true; /sbin/ip route flush table 200'
+ExecStartPost=/usr/sbin/nft -f /etc/amneziawg/direct.nft
+ExecStopPost=-/usr/sbin/nft delete table inet amneziawg
+{% endif %}
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

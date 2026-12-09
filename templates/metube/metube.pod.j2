@@ -1,0 +1,11 @@
+[Unit]
+Description=MeTube pod
+Wants=network-online.target
+After=network-online.target
+
+[Pod]
+Network=metube.network
+PublishPort={{ metube_external_port }}:443/tcp
+
+[Install]
+WantedBy=multi-user.target

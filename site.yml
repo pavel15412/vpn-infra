@@ -1,0 +1,76 @@
+- name: Configure VPS
+  hosts: vpn-server
+  tasks:
+    - name: Apply base OS configuration
+      ansible.builtin.import_tasks: tasks/base.yml
+      tags: [base]
+
+    - name: Deploy MeTube stack
+      ansible.builtin.import_tasks: tasks/metube.yml
+      tags: [metube]
+
+    - name: Deploy sing-box stack
+      ansible.builtin.import_tasks: tasks/sing-box.yml
+      tags: [sing-box]
+
+    - name: Deploy AmneziaWG stack
+      ansible.builtin.import_tasks: tasks/amneziawg.yml
+      tags: [amneziawg]
+
+  handlers:
+    # Apply kernel parameters before restarting networking services
+    - name: Apply sysctl
+      ansible.builtin.command:
+        cmd: /usr/sbin/sysctl --system
+
+    # Keep Reload systemd before any restart so Quadlet regenerates units first
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Reload nftables
+      ansible.builtin.command:
+        cmd: /usr/sbin/nft -f /etc/nftables.conf
+
+    # MeTube handlers (network must be recreated before the pod starts)
+    - name: Restart metube-network
+      ansible.builtin.systemd_service:
+        name: metube-network.service
+        state: restarted
+
+    - name: Restart metube-pod
+      ansible.builtin.systemd_service:
+        name: metube-pod.service
+        state: restarted
+
+    - name: Restart metube
+      ansible.builtin.systemd_service:
+        name: metube.service
+        state: restarted
+
+    - name: Restart metube-nginx
+      ansible.builtin.systemd_service:
+        name: metube-nginx.service
+        state: restarted
+
+    - name: Reload metube-nginx
+      ansible.builtin.systemd_service:
+        name: metube-nginx.service
+        state: reloaded
+
+    # sing-box handlers
+    - name: Restart sing-box
+      ansible.builtin.systemd_service:
+        name: sing-box.service
+        state: restarted
+
+    - name: Reload sing-box
+      ansible.builtin.systemd_service:
+        name: sing-box.service
+        state: reloaded
+
+    # AmneziaWG handlers
+    - name: Restart amneziawg
+      ansible.builtin.systemd_service:
+        name: amneziawg.service
+        state: restarted

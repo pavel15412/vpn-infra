@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+TARGET_DOMAIN="{{ singbox_domain }}"
+
+case " ${RENEWED_DOMAINS:-} " in
+    *" ${TARGET_DOMAIN} "*)
+        if systemctl is-active --quiet sing-box.service; then
+            /usr/bin/podman exec systemd-sing-box sing-box check -c /etc/sing-box/config.json
+            /usr/bin/podman kill --signal=HUP systemd-sing-box
+        fi
+        ;;
+esac

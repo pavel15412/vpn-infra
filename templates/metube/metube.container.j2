@@ -1,0 +1,23 @@
+[Unit]
+Description=MeTube downloader
+After=network-online.target
+
+[Container]
+Pod=metube.pod
+Image=ghcr.io/alexta69/metube:latest
+LogDriver=journald
+# Run directly as non-root to bypass entrypoint gosu
+User=1000
+Group=1000
+NoNewPrivileges=true
+Volume={{ metube_downloads_dir }}:/downloads
+Volume=/etc/localtime:/etc/localtime:ro
+Environment=DELETE_FILE_ON_TRASHCAN=true
+Environment=URL_PREFIX=/{{ metube_url_prefix }}
+Environment=DOWNLOAD_MODE=sequential
+AutoUpdate=registry
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+MemoryMax=1G

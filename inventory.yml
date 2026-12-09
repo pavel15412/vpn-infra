@@ -1,0 +1,4 @@
+all:
+  hosts:
+    vpn-server:
+      ansible_become: True

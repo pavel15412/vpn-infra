@@ -1,0 +1,14 @@
+#!/bin/sh
+# Managed by Ansible. Reloads MeTube Nginx after Certbot renews the target domain.
+set -eu
+
+TARGET_DOMAIN="{{ metube_domain }}"
+
+case " ${RENEWED_DOMAINS:-} " in
+    *" ${TARGET_DOMAIN} "*)
+        if systemctl is-active --quiet metube-nginx.service; then
+            /usr/bin/podman exec systemd-metube-nginx nginx -t
+            /usr/bin/podman kill --signal=HUP systemd-metube-nginx
+        fi
+        ;;
+esac
