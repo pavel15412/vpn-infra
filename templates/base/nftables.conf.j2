@@ -9,16 +9,20 @@
   | map('int') | unique | list -%}
 {% set vpn_ifaces = (['wg0'] if (enable_amneziawg | bool) else [])
   + (['tun0'] if (amneziawg_via_singbox | bool) else []) -%}
-{% set wg_lan_peers = amneziawg_lan_peers | default([]) -%}
+{% set wg_peer_groups = amneziawg_peer_groups | default({}, true) -%}
 table inet vps_firewall
 delete table inet vps_firewall
 table inet vps_firewall {
-{% if (enable_amneziawg | bool) and (wg_lan_peers | length > 0) %}
-    # Trusted AmneziaWG peers allowed to communicate with each other
-    set wg_lan_peers {
+{% if enable_amneziawg | bool %}
+{% for group_name, peers in wg_peer_groups.items() if peers %}
+    # Trusted AmneziaWG peer group: {{ group_name }}
+    set wg_group_{{ group_name }} {
         type ipv4_addr
-        elements = { {{ wg_lan_peers | join(', ') }} }
+        flags interval
+        auto-merge
+        elements = { {{ peers | join(', ') }} }
     }
+{% endfor %}
 {% endif %}
     chain input {
         type filter hook input priority filter; policy drop;
@@ -53,10 +57,10 @@ table inet vps_firewall {
 {% if enable_amneziawg | bool %}
         # Allow AmneziaWG clients to reach external networks (tun0 or WAN), isolating peers by default
         iifname "wg0" oifname != "wg0" accept
-{% if wg_lan_peers | length > 0 %}
-        # Allow peer-to-peer traffic only among trusted AmneziaWG clients
-        iifname "wg0" oifname "wg0" ip saddr @wg_lan_peers ip daddr @wg_lan_peers accept
-{% endif %}
+{% for group_name, peers in wg_peer_groups.items() if peers %}
+        # Allow peer-to-peer traffic within group {{ group_name }}
+        iifname "wg0" oifname "wg0" ip saddr @wg_group_{{ group_name }} ip daddr @wg_group_{{ group_name }} accept
+{% endfor %}
 {% endif %}
 {% if amneziawg_via_singbox | bool %}
         # Allow forwarding from sing-box tun0
